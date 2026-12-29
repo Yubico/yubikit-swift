@@ -167,7 +167,7 @@ extension OATHSession {
         let issuer: String?
         let period: TimeInterval?
 
-        init?(data: Data) {
+        init?(data: Data, isHOTP: Bool) {
             // "period/issuer:account"
             let periodIssuerAndAccount = #/^(?<period>\d+)\/(?<issuer>.+):(?<account>.+)$/#
             // "issuer:account"
@@ -177,7 +177,7 @@ extension OATHSession {
 
             guard let id = String(data: data, encoding: .utf8) else { return nil }
 
-            if let match = id.firstMatch(of: periodIssuerAndAccount) {
+            if !isHOTP, let match = id.firstMatch(of: periodIssuerAndAccount) {
                 period = TimeInterval(String(match.period))
                 issuer = String(match.issuer)
                 account = String(match.account)
@@ -185,7 +185,7 @@ extension OATHSession {
                 period = nil
                 issuer = String(match.issuer)
                 account = String(match.account)
-            } else if let match = id.firstMatch(of: periodAndAccount) {
+            } else if !isHOTP, let match = id.firstMatch(of: periodAndAccount) {
                 period = TimeInterval(String(match.period))
                 issuer = nil
                 account = String(match.account)

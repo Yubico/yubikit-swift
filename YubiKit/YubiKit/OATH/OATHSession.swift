@@ -247,18 +247,10 @@ public final actor OATHSession: SmartCardSessionInternal {
             ]
         )
         guard await supports(OATHSessionFeature.rename) else { throw .featureNotSupported(source: .here()) }
-        guard
-            let currentId = CredentialIdentifier.identifier(
-                name: credential.name,
-                issuer: credential.issuer,
-                type: credential.type
-            ).data(using: .utf8),
-            let renamedId = CredentialIdentifier.identifier(name: newName, issuer: newIssuer, type: credential.type)
-                .data(using: .utf8)
-        else { throw .illegalArgument("Failed to encode renamed credential ID", source: .here()) }
-        var data = Data()
-        data.append(TKBERTLVRecord(tag: 0x71, value: currentId).data)
-        data.append(TKBERTLVRecord(tag: 0x71, value: renamedId).data)
+        // Rebuilding the stored ID can drop an explicit 30-second prefix.
+        let renamedId = CredentialIdentifier.identifier(name: newName, issuer: newIssuer, type: credential.type)
+        var data = TKBERTLVRecord(tag: tagName, value: credential.id).data
+        data.append(TKBERTLVRecord(tag: tagName, value: Data(renamedId.utf8)).data)
         let apdu = APDU(cla: 0, ins: 0x05, p1: 0, p2: 0, command: data)
         try await process(apdu: apdu)
         logger.info("Credential renamed")
@@ -293,14 +285,15 @@ public final actor OATHSession: SmartCardSessionInternal {
                 throw .responseParseError("Empty credential record", source: .here())
             }
             let firstByte = record.value[record.value.startIndex]
-            guard let credentialId = CredentialIdParser(data: record.value.dropFirst()) else {
+            let typeCode = firstByte & 0xf0
+            let isHOTP = CredentialType.isHOTP(typeCode)
+            guard let credentialId = CredentialIdParser(data: record.value.dropFirst(), isHOTP: isHOTP) else {
                 throw .responseParseError("Failed to parse credential data from TLV", source: .here())
             }
-            let typeCode = firstByte & 0xf0
             let credentialType: CredentialType
             if CredentialType.isTOTP(typeCode) {
                 credentialType = .totp(period: credentialId.period ?? oathDefaultPeriod)
-            } else if CredentialType.isHOTP(typeCode) {
+            } else if isHOTP {
                 credentialType = .hotp(counter: 0)
             } else {
                 throw .responseParseError("Unexpected credential type value", source: .here())
@@ -424,12 +417,13 @@ public final actor OATHSession: SmartCardSessionInternal {
                 throw .responseParseError("Unexpected TLV tag for credential name", source: .here())
             }
 
-            guard let credentialId = CredentialIdParser(data: name.value) else {
+            let isHOTP = response.tag == tagTypeHOTP
+            guard let credentialId = CredentialIdParser(data: name.value, isHOTP: isHOTP) else {
                 throw .responseParseError("Failed to parse credential ID", source: .here())
             }
 
             let credentialType: CredentialType
-            if response.tag == tagTypeHOTP {
+            if isHOTP {
                 credentialType = .hotp(counter: 0)
             } else {
                 credentialType = .totp(period: credentialId.period ?? oathDefaultPeriod)
